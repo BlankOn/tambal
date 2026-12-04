@@ -170,6 +170,13 @@ def max_version(versions):
 # (e.g. "(Chromium security severity: Critical)"), fall back to Debian's
 # per-release urgency (high/medium/low).
 SEVERITY_RANK = {"critical": 4, "high": 3, "medium": 2, "low": 1}
+STATE_ORDER = {"fixable_now": 0, "needs_sync": 1, "no_fix": 2}
+
+
+def report_sort_key(f):
+    """HTML row order: severity (unknown last), then status, then package."""
+    sev_rank = SEVERITY_RANK.get((f.get("severity") or "").lower(), 0)
+    return (-sev_rank, STATE_ORDER.get(f.get("state"), 9), f["package"])
 
 
 def extract_severity(info):
@@ -685,8 +692,7 @@ def build_image_findings(image_index, archive_index, tracker):
             "cves": cve_list,
         })
 
-    state_order = {"fixable_now": 0, "needs_sync": 1, "no_fix": 2}
-    findings.sort(key=lambda f: (state_order.get(f["state"], 9), f["package"]))
+    findings.sort(key=lambda f: (STATE_ORDER.get(f["state"], 9), f["package"]))
     return findings
 
 
@@ -1235,7 +1241,7 @@ def write_html_report(findings, html_dir, repo_url, dsa_map=None, dsa_announce=N
     generated_at = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S %Z")
 
     rows = []
-    for f in findings:
+    for f in sorted(findings, key=report_sort_key):
         cve_links = ", ".join(
             f'<a href="https://security-tracker.debian.org/tracker/{e(c["id"])}" target="_blank">{e(c["id"])}</a>'
             for c in f["cves"]
