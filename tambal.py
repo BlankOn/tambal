@@ -1054,6 +1054,14 @@ PAGE_STYLE = """
     .state-badge.fixable_now { color: var(--ok); border-color: var(--ok); }
     .state-badge.needs_sync { color: #b8860b; border-color: #b8860b; }
     .state-badge.no_fix { color: var(--bad); border-color: var(--bad); }
+    details.cve-rest { display: inline; }
+    details.cve-rest > summary { display: inline-block; list-style: none; cursor: pointer;
+      color: var(--link); font-size: 0.95em; padding: 0 0.5rem; margin-left: 0.2rem;
+      border: 1px solid var(--border); border-radius: 999px; }
+    details.cve-rest > summary::-webkit-details-marker { display: none; }
+    details.cve-rest[open] > summary { font-size: 0; padding: 0; border: 0; margin: 0; }
+    details.cve-rest[open] > summary::after { content: "Show less"; font-size: 0.8rem; margin: 0 0.3rem;
+      padding: 0 0.5rem; border: 1px solid var(--border); border-radius: 999px; }
     .state-fixable_now { color: var(--ok); font-weight: bold; }
     .state-needs_sync { color: #b8860b; font-weight: bold; }
     .state-no_fix { color: var(--bad); font-weight: bold; }
@@ -1214,6 +1222,26 @@ FILTER_SCRIPT = """<script>
 """
 
 
+CVE_VISIBLE = 5
+
+
+def cve_links_html(cves, visible=CVE_VISIBLE):
+    """The Advisory cell's "N CVE: …" fragment; links past `visible` are
+    tucked into a <details> so long lists stay short (works without JS)."""
+    import html as _html
+
+    links = [
+        f'<a href="https://security-tracker.debian.org/tracker/{_html.escape(c["id"])}" '
+        f'target="_blank">{_html.escape(c["id"])}</a>'
+        for c in cves
+    ]
+    out = f'{len(cves)} CVE: ' + ", ".join(links[:visible])
+    if len(links) > visible:
+        out += (f' <details class="cve-rest"><summary>+{len(links) - visible} more</summary>, '
+                + ", ".join(links[visible:]) + '</details>')
+    return out
+
+
 def write_html_report(findings, html_dir, repo_url, dsa_map=None, dsa_announce=None, dsa_dates=None, failures=None):
     import html as _html
 
@@ -1242,10 +1270,6 @@ def write_html_report(findings, html_dir, repo_url, dsa_map=None, dsa_announce=N
 
     rows = []
     for f in sorted(findings, key=report_sort_key):
-        cve_links = ", ".join(
-            f'<a href="https://security-tracker.debian.org/tracker/{e(c["id"])}" target="_blank">{e(c["id"])}</a>'
-            for c in f["cves"]
-        )
         desc = f["cves"][0]["description"] if f["cves"] else ""
         desc = desc if len(desc) <= 240 else desc[:240] + "…"
 
@@ -1301,7 +1325,7 @@ def write_html_report(findings, html_dir, repo_url, dsa_map=None, dsa_announce=N
                 label = f'<a href="{e(ann)}" target="_blank">{e(d)}</a>' if ann else e(d)
                 tracker = f'<a href="https://security-tracker.debian.org/tracker/{e(d)}" target="_blank">Tracker</a>'
                 adv_parts.append(f'{label} | {tracker}')
-        adv_parts.append(f'{len(f["cves"])} CVE: {cve_links}')
+        adv_parts.append(cve_links_html(f["cves"]))
         advisory_cell = f'<td class="cve-list">{"<br>".join(adv_parts)}</td>'
 
         # Details cell: fixed-in-stable-releases table + description.

@@ -56,5 +56,20 @@ class ReportOrderTest(unittest.TestCase):
         self.assertEqual([f["package"] for f in findings], ["b", "a"])
 
 
+class CveListTest(unittest.TestCase):
+    def test_long_cve_list_is_collapsed(self):
+        html = render([image_finding("p", "High", n_cves=8)])
+        self.assertIn("8 CVE: ", html)
+        self.assertIn("<summary>+3 more</summary>", html)
+        visible, _, hidden = html.partition('<details class="cve-rest">')
+        self.assertEqual(visible.count("tracker/CVE-2026-"), 5)
+        self.assertEqual(hidden.split("</details>")[0].count("tracker/CVE-2026-"), 3)
+
+    def test_short_cve_list_is_not_collapsed(self):
+        html = render([image_finding("p", "High", n_cves=5)])
+        self.assertNotIn('class="cve-rest"', html)
+        self.assertEqual(html.count("tracker/CVE-2026-"), 5)
+
+
 if __name__ == "__main__":
     unittest.main()
