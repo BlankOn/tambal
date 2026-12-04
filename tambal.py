@@ -1324,34 +1324,160 @@ FILTER_SCRIPT = """<script>
   if (typeof document === 'undefined') return;
 
   // ── DOM layer ──
+  document.documentElement.classList.remove('no-js');
   var input = document.getElementById('filter-pkg');
-  var sel = document.getElementById('filter-sev');
-  var dsaSel = document.getElementById('filter-dsa');
-  var stateSel = document.getElementById('filter-state');
-  if (!input || !sel) return;
-  function apply() {
-    var q = input.value.toLowerCase().trim();
-    var sev = sel.value;
-    var dsaV = dsaSel ? dsaSel.value : '';
-    var stateV = stateSel ? stateSel.value : '';
-    document.querySelectorAll('tbody tr[data-pkg]').forEach(function (tr) {
-      var pkg = tr.getAttribute('data-pkg') || '';
-      var s = tr.getAttribute('data-sev') || '';
-      var d = tr.getAttribute('data-dsa') || '';
-      var st = tr.getAttribute('data-state') || '';
-      var okP = !q || pkg.indexOf(q) !== -1;
-      var okS = !sev || s === sev;
-      var okD = true;
-      if (dsaV === 'has') okD = d.trim() !== '';
-      else if (dsaV === 'none') okD = d.trim() === '';
-      var okSt = !stateV || st === stateV;
-      tr.style.display = (okP && okS && okD && okSt) ? '' : 'none';
+  if (!input) return;  // no findings: no panel, nothing to wire
+
+  var table = document.getElementById('report');
+  var perSel = document.getElementById('per-page');
+  var countEl = document.getElementById('result-count');
+  var clearBtn = document.getElementById('filter-clear');
+  var emptyEl = document.getElementById('empty-state');
+  var pager = document.getElementById('pager');
+  var help = document.querySelector('.fp-help');
+  var chips = Array.prototype.slice.call(document.querySelectorAll('.chip'));
+  var rows = Array.prototype.map.call(table.querySelectorAll('tbody tr[data-pkg]'), function (tr) {
+    return {
+      el: tr,
+      pkg: tr.getAttribute('data-pkg') || '',
+      sev: tr.getAttribute('data-sev') || '',
+      state: tr.getAttribute('data-state') || '',
+      dsa: (tr.getAttribute('data-dsa') || '').trim() ? 'has' : 'none'
+    };
+  });
+  var total = rows.length;
+
+  // Groups the report does not render (no Status row in archive mode, no DSA
+  // row under --no-dsa) must never filter, even if a shared link asks.
+  var present = {};
+  chips.forEach(function (c) { present[c.getAttribute('data-group')] = true; });
+
+  var st = TF.parseQuery(location.search);
+  GROUP_NAMES.forEach(function (g) { if (!present[g]) st.sel[g] = []; });
+  input.value = st.q;
+  perSel.value = st.per;
+  chips.forEach(function (c) {
+    var on = st.sel[c.getAttribute('data-group')].indexOf(c.getAttribute('data-value')) !== -1;
+    c.setAttribute('aria-pressed', String(on));
+    c.disabled = false;
+  });
+
+  function isActive() {
+    return !!st.q || GROUP_NAMES.some(function (g) { return st.sel[g].length > 0; });
+  }
+
+  function pageControl(label, target, opts) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = label;
+    if (opts.ariaLabel) b.setAttribute('aria-label', opts.ariaLabel);
+    if (opts.current) b.setAttribute('aria-current', 'page');
+    if (opts.disabled) b.disabled = true;
+    b.addEventListener('click', function () {
+      st.page = target;
+      render();
+      table.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+    return b;
+  }
+
+  function renderPager(pg) {
+    pager.innerHTML = '';
+    if (pg.pages <= 1) return;
+    pager.appendChild(pageControl('‹ Prev', pg.page - 1,
+      { disabled: pg.page === 1, ariaLabel: 'Previous page' }));
+    TF.pageWindow(pg.page, pg.pages).forEach(function (n) {
+      if (n === '…') {
+        var gap = document.createElement('span');
+        gap.className = 'gap';
+        gap.textContent = '…';
+        pager.appendChild(gap);
+      } else {
+        pager.appendChild(pageControl(String(n), n,
+          { current: n === pg.page, ariaLabel: 'Page ' + n }));
+      }
+    });
+    pager.appendChild(pageControl('Next ›', pg.page + 1,
+      { disabled: pg.page === pg.pages, ariaLabel: 'Next page' }));
+  }
+
+  function render() {
+    var hits = rows.filter(function (r) { return TF.matches(r, st); });
+    var pg = TF.paginate(hits.length, st.per, st.page);
+    st.page = pg.page;
+    rows.forEach(function (r) { r.el.style.display = 'none'; });
+    hits.slice(pg.start, pg.end).forEach(function (r) { r.el.style.display = ''; });
+
+    var active = isActive();
+    countEl.textContent = hits.length
+      ? 'Showing ' + (pg.start + 1) + '–' + pg.end + ' of ' + hits.length +
+        (active ? ' matching packages (' + total + ' total)' : ' packages')
+      : 'No matching packages';
+    emptyEl.hidden = hits.length !== 0;
+    table.style.display = hits.length ? '' : 'none';
+    clearBtn.hidden = !active;
+
+    var counts = TF.facetCounts(rows, st);
+    chips.forEach(function (c) {
+      var n = counts[c.getAttribute('data-group')][c.getAttribute('data-value')];
+      c.querySelector('.n').textContent = n;
+      c.disabled = n === 0 && c.getAttribute('aria-pressed') !== 'true';
+    });
+
+    renderPager(pg);
+    var qs = TF.toQuery(st);
+    history.replaceState(null, '', location.pathname + (qs ? '?' + qs : '') + location.hash);
+  }
+
+  function refilter() {
+    st.page = 1;
+    render();
+  }
+
+  function clearAll() {
+    input.value = '';
+    st.q = '';
+    GROUP_NAMES.forEach(function (g) { st.sel[g] = []; });
+    chips.forEach(function (c) { c.setAttribute('aria-pressed', 'false'); });
+    refilter();
+  }
+
+  chips.forEach(function (c) {
+    c.addEventListener('click', function () {
+      var g = c.getAttribute('data-group');
+      var v = c.getAttribute('data-value');
+      var on = c.getAttribute('aria-pressed') !== 'true';
+      c.setAttribute('aria-pressed', String(on));
+      st.sel[g] = TF.GROUPS[g].filter(function (x) {
+        return x === v ? on : st.sel[g].indexOf(x) !== -1;
+      });
+      refilter();
+    });
+  });
+  input.addEventListener('input', function () {
+    st.q = input.value.trim();
+    refilter();
+  });
+  perSel.addEventListener('change', function () {
+    st.per = perSel.value;
+    refilter();
+  });
+  clearBtn.addEventListener('click', clearAll);
+  document.getElementById('empty-clear').addEventListener('click', clearAll);
+
+  if (help) {
+    document.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Escape' && help.open) {
+        help.open = false;
+        help.querySelector('summary').focus();
+      }
+    });
+    document.addEventListener('click', function (ev) {
+      if (help.open && !help.contains(ev.target)) help.open = false;
     });
   }
-  input.addEventListener('input', apply);
-  sel.addEventListener('change', apply);
-  if (dsaSel) dsaSel.addEventListener('change', apply);
-  if (stateSel) stateSel.addEventListener('change', apply);
+
+  render();
 })();
 </script>
 """
