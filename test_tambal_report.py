@@ -71,5 +71,61 @@ class CveListTest(unittest.TestCase):
         self.assertEqual(html.count("tracker/CVE-2026-"), 5)
 
 
+class FilterPanelTest(unittest.TestCase):
+    @staticmethod
+    def chips(html, group):
+        return re.findall(r'data-group="%s" data-value="([^"]+)" aria-pressed="false" disabled>'
+                          r'[^<]*<span class="n">(\d+)</span>' % group, html)
+
+    def test_image_mode_panel_has_three_rows_with_counts(self):
+        html = render([image_finding("a", "Critical", "fixable_now"), image_finding("b", "Critical"),
+                       image_finding("c", None, "no_fix")], dsa_map={})
+        self.assertEqual(self.chips(html, "sev"), [("critical", "2"), ("high", "0"), ("medium", "0"),
+                                                   ("low", "0"), ("unknown", "1")])
+        self.assertEqual(self.chips(html, "state"), [("fixable_now", "1"), ("needs_sync", "1"), ("no_fix", "1")])
+        self.assertEqual(self.chips(html, "dsa"), [("has", "0"), ("none", "3")])
+        self.assertIn('class="fp-help"', html)
+        self.assertIn("Sorted by severity, then status", html)
+
+    def test_archive_mode_has_no_status_row(self):
+        html = render([archive_finding("a", "High")], dsa_map={})
+        self.assertEqual(self.chips(html, "state"), [])
+        self.assertNotIn('class="fp-help"', html)
+        self.assertIn('<span class="sort-note">Sorted by severity</span>', html)
+
+    def test_dsa_counts_follow_the_dsa_map(self):
+        findings = [image_finding("a", "High"), image_finding("b", "Low")]
+        findings[1]["cves"][0]["id"] = "CVE-2026-99999"
+        html = render(findings, dsa_map={"CVE-2026-00000": "DSA-1-1"})
+        self.assertEqual(self.chips(html, "dsa"), [("has", "1"), ("none", "1")])
+        self.assertIn('data-dsa="DSA-1-1"', html)
+
+    def test_rows_use_the_responsive_table_layout(self):
+        html = render([image_finding("a", "High")])
+        self.assertIn('<table id="report" class="report">', html)
+        for label in ("Package", "Status", "Severity", "Image version", "Archive version",
+                      "Debian sid fix", "Advisory", "Details"):
+            self.assertIn('data-label="%s"' % label, html)
+
+    def test_no_dsa_row_without_dsa_data(self):
+        self.assertEqual(self.chips(render([image_finding("a", "High")]), "dsa"), [])
+
+    def test_old_controls_are_gone_and_new_ones_present(self):
+        html = render([image_finding("a", "High")], dsa_map={})
+        for old in ('id="filter-sev"', 'id="filter-state"', 'id="filter-dsa"',
+                    'class="sev-badge', 'class="state-badge'):
+            self.assertNotIn(old, html)
+        for new in ('<html lang="en" class="no-js">', 'id="per-page"', '<option value="50" selected>50</option>',
+                    '<option value="all">All</option>', 'id="pager"', 'id="empty-state"', 'id="result-count"',
+                    'id="filter-clear"', 'aria-label="Search package"', '<label class="per-page">'):
+            self.assertIn(new, html)
+
+    def test_zero_findings_has_no_panel(self):
+        html = render([])
+        self.assertNotIn('<div class="filter-panel">', html)   # the CSS still mentions .filter-panel
+        self.assertNotIn('<table id="report"', html)
+        self.assertIn("up to date", html)   # render([]) is archive mode: "All source packages are up to date…"
+
+
 if __name__ == "__main__":
     unittest.main()
