@@ -54,6 +54,15 @@ The image manifest lists binary packages, while the tracker is keyed by source
 package. The binary→source map is built from the archive's `Sources` and
 `Packages` indexes, so `libcurl4t64` is evaluated as `curl`.
 
+## Report filters
+
+The HTML report sorts packages by severity (Critical first), then status, then
+name. Severity, Status and DSA filters are toggle chips: chips in one row
+combine with OR, rows combine with AND, and each chip shows how many packages
+it would match. The current view (filters, rows per page, page) is kept in the
+URL, so it can be shared as a link, for example
+`https://security.blankonlinux.id/?sev=critical,high&state=needs_sync`.
+
 ## NVD severity
 
 Severity (Critical / High / Medium / Low) is fetched from the NVD API and cached
