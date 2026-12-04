@@ -4,8 +4,11 @@ filter script's pure core.
 
 Run with:  python3 -m unittest test_tambal_report -v
 """
+import json
 import os
 import re
+import shutil
+import subprocess
 import tempfile
 import unittest
 
@@ -125,6 +128,79 @@ class FilterPanelTest(unittest.TestCase):
         self.assertNotIn('<div class="filter-panel">', html)   # the CSS still mentions .filter-panel
         self.assertNotIn('<table id="report"', html)
         self.assertIn("up to date", html)   # render([]) is archive mode: "All source packages are up to date…"
+
+
+NODE = shutil.which("node")
+RUN_JS = ("const TF = require(process.argv[2]); const cases = JSON.parse(process.argv[3]);"
+          "console.log(JSON.stringify(cases.map(([fn, args]) => TF[fn](...args))));")
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class FilterCoreTest(unittest.TestCase):
+    """The pure part of FILTER_SCRIPT (query parsing, matching, facets, paging)."""
+
+    def js(self, cases):
+        body = tambal.FILTER_SCRIPT.strip()
+        body = body[len("<script>"):-len("</script>")]
+        with tempfile.TemporaryDirectory() as tmp:
+            script = os.path.join(tmp, "filter.js")
+            runner = os.path.join(tmp, "run.js")
+            with open(script, "w") as fh:
+                fh.write(body)
+            with open(runner, "w") as fh:
+                fh.write(RUN_JS)
+            out = subprocess.run([NODE, runner, script, json.dumps(cases)],
+                                 capture_output=True, text=True, check=True)
+        return json.loads(out.stdout)
+
+    @staticmethod
+    def state(q="", sev=(), state=(), dsa=(), per="50", page=1):
+        return {"q": q, "sel": {"sev": list(sev), "state": list(state), "dsa": list(dsa)},
+                "per": per, "page": page}
+
+    def test_parse_query_drops_invalid_values(self):
+        st, = self.js([["parseQuery", ["?sev=urgent,high,critical&per=7&page=abc&dsa=has&state=bogus"]]])
+        self.assertEqual(st, self.state(sev=["critical", "high"], dsa=["has"]))
+
+    def test_parse_query_rejects_page_below_one(self):
+        st, = self.js([["parseQuery", ["?page=0"]]])
+        self.assertEqual(st["page"], 1)
+
+    def test_query_round_trip_and_defaults(self):
+        st = self.state(q="libstdc++", sev=["critical", "high"], state=["needs_sync"], per="all", page=2)
+        qs, empty = self.js([["toQuery", [st]], ["toQuery", [self.state()]]])
+        self.assertEqual(qs, "q=libstdc%2B%2B&sev=critical,high&state=needs_sync&per=all&page=2")
+        self.assertEqual(empty, "")
+        back, = self.js([["parseQuery", ["?" + qs]]])
+        self.assertEqual(back, st)
+
+    def test_matches_or_within_and_across_case_insensitive(self):
+        row = {"pkg": "libstdc++", "sev": "high", "state": "needs_sync", "dsa": "none"}
+        got = self.js([["matches", [row, self.state(sev=["critical", "high"])]],
+                       ["matches", [row, self.state(sev=["high"], state=["no_fix"])]],
+                       ["matches", [row, self.state(sev=["high"], state=["no_fix"]), "state"]],
+                       ["matches", [row, self.state(q="LIBSTDC")]]])
+        self.assertEqual(got, [True, False, True, True])
+
+    def test_facet_counts_ignore_own_group(self):
+        rows = [{"pkg": "a", "sev": "critical", "state": "no_fix", "dsa": "has"},
+                {"pkg": "b", "sev": "high", "state": "needs_sync", "dsa": "none"},
+                {"pkg": "c", "sev": "high", "state": "no_fix", "dsa": "none"}]
+        counts, = self.js([["facetCounts", [rows, self.state(sev=["critical"], state=["needs_sync"])]]])
+        self.assertEqual(counts["sev"]["critical"], 0)   # selected but now 0: the DOM layer keeps it enabled
+        self.assertEqual(counts["sev"]["high"], 1)
+        self.assertEqual(counts["state"]["no_fix"], 1)
+        self.assertEqual(counts["dsa"], {"has": 0, "none": 0})
+
+    def test_paginate_and_page_window(self):
+        got = self.js([["paginate", [122, "50", 1]], ["paginate", [122, "50", 99]], ["paginate", [0, "50", 1]],
+                       ["paginate", [122, "all", 2]], ["pageWindow", [1, 5]], ["pageWindow", [3, 5]],
+                       ["pageWindow", [6, 12]], ["pageWindow", [1, 1]]])
+        self.assertEqual(got, [{"page": 1, "pages": 3, "start": 0, "end": 50},
+                               {"page": 3, "pages": 3, "start": 100, "end": 122},
+                               {"page": 1, "pages": 1, "start": 0, "end": 0},
+                               {"page": 1, "pages": 1, "start": 0, "end": 122},
+                               [1, 2, "…", 5], [1, 2, 3, 4, 5], [1, "…", 5, 6, 7, "…", 12], [1]])
 
 
 if __name__ == "__main__":

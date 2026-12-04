@@ -1239,6 +1239,91 @@ NAV_SCRIPT = """
 
 FILTER_SCRIPT = """<script>
 (function () {
+  // ── pure core: no DOM, unit-tested with Node (test_tambal_report.py) ──
+  var TF = {};
+  TF.GROUPS = {
+    sev: ['critical', 'high', 'medium', 'low', 'unknown'],
+    state: ['fixable_now', 'needs_sync', 'no_fix'],
+    dsa: ['has', 'none']
+  };
+  var GROUP_NAMES = ['sev', 'state', 'dsa'];
+  var PER_VALUES = ['25', '50', '100', 'all'];
+  var DEFAULT_PER = '50';
+
+  TF.parseQuery = function (search) {
+    var p = new URLSearchParams(search);
+    var st = { q: p.get('q') || '', sel: {}, per: DEFAULT_PER, page: 1 };
+    GROUP_NAMES.forEach(function (g) {
+      var wanted = (p.get(g) || '').split(',');
+      st.sel[g] = TF.GROUPS[g].filter(function (v) { return wanted.indexOf(v) !== -1; });
+    });
+    if (PER_VALUES.indexOf(p.get('per')) !== -1) st.per = p.get('per');
+    var page = parseInt(p.get('page'), 10);
+    if (page >= 1) st.page = page;
+    return st;
+  };
+
+  TF.toQuery = function (st) {
+    var p = new URLSearchParams();
+    if (st.q) p.set('q', st.q);
+    GROUP_NAMES.forEach(function (g) {
+      if (st.sel[g].length) p.set(g, st.sel[g].join(','));
+    });
+    if (st.per !== DEFAULT_PER) p.set('per', st.per);
+    if (st.page > 1) p.set('page', String(st.page));
+    return p.toString().replace(/%2C/g, ',');
+  };
+
+  // OR within a group, AND across groups and search. `skipGroup` leaves one
+  // group out, which is how facet counts are computed.
+  TF.matches = function (row, st, skipGroup) {
+    var q = st.q.toLowerCase().trim();
+    if (q && row.pkg.indexOf(q) === -1) return false;
+    for (var i = 0; i < GROUP_NAMES.length; i++) {
+      var g = GROUP_NAMES[i];
+      if (g === skipGroup || !st.sel[g].length) continue;
+      if (st.sel[g].indexOf(row[g]) === -1) return false;
+    }
+    return true;
+  };
+
+  TF.facetCounts = function (rows, st) {
+    var counts = {};
+    GROUP_NAMES.forEach(function (g) {
+      counts[g] = {};
+      TF.GROUPS[g].forEach(function (v) { counts[g][v] = 0; });
+      rows.forEach(function (row) {
+        if (counts[g].hasOwnProperty(row[g]) && TF.matches(row, st, g)) counts[g][row[g]] += 1;
+      });
+    });
+    return counts;
+  };
+
+  TF.paginate = function (total, per, page) {
+    var size = per === 'all' ? Math.max(total, 1) : parseInt(per, 10);
+    var pages = Math.max(1, Math.ceil(total / size));
+    page = Math.min(Math.max(page, 1), pages);
+    var start = (page - 1) * size;
+    return { page: page, pages: pages, start: start, end: Math.min(start + size, total) };
+  };
+
+  TF.pageWindow = function (page, pages) {
+    var out = [];
+    var last = 0;
+    for (var i = 1; i <= pages; i++) {
+      if (i === 1 || i === pages || Math.abs(i - page) <= 1) {
+        if (last && i - last > 1) out.push('…');
+        out.push(i);
+        last = i;
+      }
+    }
+    return out;
+  };
+
+  if (typeof module === 'object' && module.exports) module.exports = TF;
+  if (typeof document === 'undefined') return;
+
+  // ── DOM layer ──
   var input = document.getElementById('filter-pkg');
   var sel = document.getElementById('filter-sev');
   var dsaSel = document.getElementById('filter-dsa');
