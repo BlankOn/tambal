@@ -166,6 +166,11 @@ class FilterCoreTest(unittest.TestCase):
         st, = self.js([["parseQuery", ["?page=0"]]])
         self.assertEqual(st["page"], 1)
 
+    def test_parse_query_rejects_partially_numeric_page(self):
+        got = self.js([["parseQuery", ["?page=2garbage"]], ["parseQuery", ["?page=2.8"]],
+                       ["parseQuery", ["?page=+3"]], ["parseQuery", ["?page=3"]]])
+        self.assertEqual([st["page"] for st in got], [1, 1, 1, 3])
+
     def test_query_round_trip_and_defaults(self):
         st = self.state(q="libstdc++", sev=["critical", "high"], state=["needs_sync"], per="all", page=2)
         qs, empty = self.js([["toQuery", [st]], ["toQuery", [self.state()]]])

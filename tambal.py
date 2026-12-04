@@ -1093,6 +1093,8 @@ PAGE_STYLE = """
       text-decoration: underline; }
     .fp-foot .linkish { margin-left: auto; }
     .empty { color: var(--muted); padding: 1.5rem; text-align: center; border: 1px dashed var(--border); }
+    /* Paging scrolls the table into view; keep it clear of the 56px sticky nav. */
+    #report { scroll-margin-top: 4.5rem; }
     .pager { display: flex; gap: 0.3rem; justify-content: center; align-items: center;
       margin: 1.25rem 0; flex-wrap: wrap; }
     .pager button { font: inherit; font-size: 0.88rem; min-width: 2.2rem; padding: 0.35rem 0.6rem;
@@ -1260,8 +1262,8 @@ FILTER_SCRIPT = """<script>
       st.sel[g] = TF.GROUPS[g].filter(function (v) { return wanted.indexOf(v) !== -1; });
     });
     if (PER_VALUES.indexOf(p.get('per')) !== -1) st.per = p.get('per');
-    var page = parseInt(p.get('page'), 10);
-    if (page >= 1) st.page = page;
+    var page = p.get('page') || '';
+    if (/^[1-9][0-9]*$/.test(page)) st.page = parseInt(page, 10);
     return st;
   };
 
