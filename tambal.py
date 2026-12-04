@@ -1040,7 +1040,8 @@ PAGE_STYLE = """
     /* ── filter panel ─────────────────────────────────────────────────── */
     .filter-panel { border: 1px solid var(--border); border-radius: 0.6rem; padding: 0.85rem 1rem;
       margin: 0.75rem 0 1rem; background: var(--subtle-2); }
-    .fp-row { display: flex; align-items: center; gap: 0.75rem; padding: 0.35rem 0; flex-wrap: wrap; }
+    .fp-row { display: flex; align-items: center; gap: 0.75rem; padding: 0.35rem 0; flex-wrap: wrap;
+      position: relative; }
     .fp-search input { font: inherit; padding: 0.45rem 0.7rem; width: min(360px, 100%);
       border: 1px solid var(--border); background: var(--bg); color: var(--fg); border-radius: 0.375rem; }
     .fp-label { width: 4.5rem; flex-shrink: 0; color: var(--muted); font-size: 0.78rem;
@@ -1065,12 +1066,13 @@ PAGE_STYLE = """
     .chip.fixable_now { --c: var(--ok); }
     .chip.needs_sync { --c: #b8860b; }
     .chip.no_fix { --c: var(--bad); }
-    .fp-help { font-size: 0.82rem; margin-left: 0.25rem; position: relative; }
+    .fp-help { font-size: 0.82rem; margin-left: 0.25rem; }
     .fp-help summary { color: var(--link); cursor: pointer; list-style: none; }
     .fp-help summary::-webkit-details-marker { display: none; }
     .fp-help summary::before { content: "ⓘ "; }
-    .fp-help-list { position: absolute; top: calc(100% + 0.4rem); left: 0; z-index: 20;
-      width: min(440px, 80vw); margin: 0; padding: 0.6rem 0.8rem; border: 1px solid var(--border);
+    /* Anchored to the Status row (not the trigger) so it never leaves the panel. */
+    .fp-help-list { position: absolute; top: calc(100% + 0.2rem); left: 0; z-index: 20;
+      width: min(440px, 100%); margin: 0; padding: 0.6rem 0.8rem; border: 1px solid var(--border);
       border-radius: 0.4rem; background: var(--bg); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25); }
     .fp-help-list dt { font-weight: 600; margin-top: 0.35rem; }
     .fp-help-list dt:first-child { margin-top: 0; }
@@ -1376,6 +1378,11 @@ FILTER_SCRIPT = """<script>
     b.addEventListener('click', function () {
       st.page = target;
       render();
+      // The pager was rebuilt: put keyboard focus back on the same control
+      // (or the current page when that control is now disabled).
+      var again = opts.ariaLabel && pager.querySelector('[aria-label="' + opts.ariaLabel + '"]');
+      if (!again || again.disabled) again = pager.querySelector('[aria-current="page"]');
+      if (again) again.focus({ preventScroll: true });
       table.scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
     return b;
