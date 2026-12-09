@@ -202,8 +202,8 @@ class ImageClassificationTest(unittest.TestCase):
             with open(os.path.join(tmp, "index.html")) as fh:
                 html = fh.read()
         self.assertIn("<th>Status</th>", html)
-        self.assertIn("Upgrade available: 1", html)
-        self.assertIn('id="filter-state"', html)
+        self.assertIn('data-group="state" data-value="fixable_now" aria-pressed="false" disabled>'
+                      'Upgrade available <span class="n">1</span>', html)
         self.assertIn('data-state="fixable_now"', html)
 
 

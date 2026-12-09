@@ -170,6 +170,13 @@ def max_version(versions):
 # (e.g. "(Chromium security severity: Critical)"), fall back to Debian's
 # per-release urgency (high/medium/low).
 SEVERITY_RANK = {"critical": 4, "high": 3, "medium": 2, "low": 1}
+STATE_ORDER = {"fixable_now": 0, "needs_sync": 1, "no_fix": 2}
+
+
+def report_sort_key(f):
+    """HTML row order: severity (unknown last), then status, then package."""
+    sev_rank = SEVERITY_RANK.get((f.get("severity") or "").lower(), 0)
+    return (-sev_rank, STATE_ORDER.get(f.get("state"), 9), f["package"])
 
 
 def extract_severity(info):
@@ -685,8 +692,7 @@ def build_image_findings(image_index, archive_index, tracker):
             "cves": cve_list,
         })
 
-    state_order = {"fixable_now": 0, "needs_sync": 1, "no_fix": 2}
-    findings.sort(key=lambda f: (state_order.get(f["state"], 9), f["package"]))
+    findings.sort(key=lambda f: (STATE_ORDER.get(f["state"], 9), f["package"]))
     return findings
 
 
@@ -1031,23 +1037,83 @@ PAGE_STYLE = """
     .sev-high { color: #e67e22; font-weight: bold; }
     .sev-medium { color: #b8860b; }
     .sev-low { color: var(--muted); }
-    .filters { display: flex; gap: 0.6rem; align-items: center; margin: 0.75rem 0 1rem; flex-wrap: wrap; }
-    .filters input[type="text"] { font: inherit; padding: 0.4rem 0.6rem; min-width: 220px;
+    /* ── filter panel ─────────────────────────────────────────────────── */
+    .filter-panel { border: 1px solid var(--border); border-radius: 0.6rem; padding: 0.85rem 1rem;
+      margin: 0.75rem 0 1rem; background: var(--subtle-2); }
+    .fp-row { display: flex; align-items: center; gap: 0.75rem; padding: 0.35rem 0; flex-wrap: wrap;
+      position: relative; }
+    .fp-search input { font: inherit; padding: 0.45rem 0.7rem; width: min(360px, 100%);
       border: 1px solid var(--border); background: var(--bg); color: var(--fg); border-radius: 0.375rem; }
-    .filters select { font: inherit; padding: 0.4rem 0.6rem; border: 1px solid var(--border);
+    .fp-label { width: 4.5rem; flex-shrink: 0; color: var(--muted); font-size: 0.78rem;
+      text-transform: uppercase; letter-spacing: 0.05em; }
+    .chips { display: flex; gap: 0.4rem; flex-wrap: wrap; align-items: center; }
+    .chip { --c: var(--fg); font: inherit; font-size: 0.82rem; cursor: pointer; padding: 0.28rem 0.7rem;
+      border-radius: 999px; border: 1px solid var(--border); background: transparent; color: var(--c);
+      display: inline-flex; align-items: center; gap: 0.35rem; }
+    .chip:hover:not(:disabled) { border-color: var(--c); }
+    .chip:focus-visible, .pager button:focus-visible, .fp-help summary:focus-visible {
+      outline: 2px solid var(--link); outline-offset: 2px; }
+    .chip .n { font-variant-numeric: tabular-nums; font-size: 0.75rem; padding: 0 0.4rem;
+      border-radius: 999px; background: var(--subtle); color: var(--muted); }
+    .chip[aria-pressed="true"] { background: var(--c); border-color: var(--c); color: var(--bg); font-weight: 600; }
+    .chip[aria-pressed="true"] .n { background: rgba(0, 0, 0, 0.18); color: var(--bg); }
+    .chip[aria-pressed="true"]::before { content: "✓"; font-size: 0.75rem; }
+    .chip:disabled { opacity: 0.35; cursor: not-allowed; }
+    .chip.critical { --c: var(--bad); }
+    .chip.high { --c: #e67e22; }
+    .chip.medium { --c: #b8860b; }
+    .chip.low, .chip.unknown { --c: var(--muted); }
+    .chip.fixable_now { --c: var(--ok); }
+    .chip.needs_sync { --c: #b8860b; }
+    .chip.no_fix { --c: var(--bad); }
+    .fp-help { font-size: 0.82rem; margin-left: 0.25rem; }
+    .fp-help summary { color: var(--link); cursor: pointer; list-style: none; }
+    .fp-help summary::-webkit-details-marker { display: none; }
+    .fp-help summary::before { content: "ⓘ "; }
+    /* Anchored to the Status row (not the trigger) so it never leaves the panel. */
+    .fp-help-list { position: absolute; top: calc(100% + 0.2rem); left: 0; z-index: 20;
+      width: min(440px, 100%); margin: 0; padding: 0.6rem 0.8rem; border: 1px solid var(--border);
+      border-radius: 0.4rem; background: var(--bg); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25); }
+    .fp-help-list dt { font-weight: 600; margin-top: 0.35rem; }
+    .fp-help-list dt:first-child { margin-top: 0; }
+    .fp-help-list dd { margin: 0.1rem 0 0 1.1rem; color: var(--muted); }
+    .dot { display: inline-block; width: 0.55rem; height: 0.55rem; border-radius: 50%; margin-right: 0.45rem; }
+    .dot.fixable_now { background: var(--ok); }
+    .dot.needs_sync { background: #b8860b; }
+    .dot.no_fix { background: var(--bad); }
+    .fp-foot { display: flex; gap: 0.9rem; align-items: center; flex-wrap: wrap; border-top: 1px solid var(--border);
+      margin-top: 0.5rem; padding-top: 0.6rem; font-size: 0.88rem; }
+    #result-count { font-weight: 600; }
+    #result-count:empty { display: none; }
+    .sort-note { color: var(--muted); }
+    .per-page { color: var(--muted); display: inline-flex; align-items: center; gap: 0.4rem; }
+    .per-page select { font: inherit; font-size: 0.85rem; padding: 0.2rem 0.4rem; border: 1px solid var(--border);
       background: var(--bg); color: var(--fg); border-radius: 0.375rem; }
-    .sev-badge { display: inline-block; padding: 0.12rem 0.55rem; border-radius: 999px;
-      font-size: 0.8rem; margin: 0 0.3rem 0.3rem 0; border: 1px solid var(--border); white-space: nowrap; }
-    .sev-badge.critical { color: var(--bad); border-color: var(--bad); }
-    .sev-badge.high { color: #e67e22; border-color: #e67e22; }
-    .sev-badge.medium { color: #b8860b; border-color: #b8860b; }
-    .sev-badge.low { color: var(--muted); }
-    .sev-badge.unknown { color: var(--muted); }
-    .state-badge { display: inline-block; padding: 0.12rem 0.55rem; border-radius: 999px;
-      font-size: 0.8rem; margin: 0 0.3rem 0.3rem 0; border: 1px solid var(--border); white-space: nowrap; }
-    .state-badge.fixable_now { color: var(--ok); border-color: var(--ok); }
-    .state-badge.needs_sync { color: #b8860b; border-color: #b8860b; }
-    .state-badge.no_fix { color: var(--bad); border-color: var(--bad); }
+    .linkish { font: inherit; background: none; border: 0; color: var(--link); cursor: pointer; padding: 0;
+      text-decoration: underline; }
+    .fp-foot .linkish { margin-left: auto; }
+    .empty { color: var(--muted); padding: 1.5rem; text-align: center; border: 1px dashed var(--border); }
+    /* Paging scrolls the table into view; keep it clear of the 56px sticky nav. */
+    #report { scroll-margin-top: 4.5rem; }
+    .pager { display: flex; gap: 0.3rem; justify-content: center; align-items: center;
+      margin: 1.25rem 0; flex-wrap: wrap; }
+    .pager button { font: inherit; font-size: 0.88rem; min-width: 2.2rem; padding: 0.35rem 0.6rem;
+      border: 1px solid var(--border); background: var(--bg); color: var(--fg);
+      border-radius: 0.375rem; cursor: pointer; }
+    .pager button[aria-current="page"] { background: var(--fg); color: var(--bg); font-weight: 600; }
+    .pager button:disabled { opacity: 0.4; cursor: default; }
+    .pager .gap { color: var(--muted); padding: 0 0.2rem; }
+    /* Without JavaScript: no live controls; chips read as count badges. */
+    .no-js .fp-search, .no-js .per-page, .no-js #pager, .no-js #filter-clear, .no-js .fp-help { display: none; }
+    .no-js .chip:disabled { opacity: 1; cursor: default; }
+    details.cve-rest { display: inline; }
+    details.cve-rest > summary { display: inline-block; list-style: none; cursor: pointer;
+      color: var(--link); font-size: 0.95em; padding: 0 0.5rem; margin-left: 0.2rem;
+      border: 1px solid var(--border); border-radius: 999px; }
+    details.cve-rest > summary::-webkit-details-marker { display: none; }
+    details.cve-rest[open] > summary { font-size: 0; padding: 0; border: 0; margin: 0; }
+    details.cve-rest[open] > summary::after { content: "Show less"; font-size: 0.8rem; margin: 0 0.3rem;
+      padding: 0 0.5rem; border: 1px solid var(--border); border-radius: 999px; }
     .state-fixable_now { color: var(--ok); font-weight: bold; }
     .state-needs_sync { color: #b8860b; font-weight: bold; }
     .state-no_fix { color: var(--bad); font-weight: bold; }
@@ -1078,6 +1144,8 @@ PAGE_STYLE = """
         letter-spacing: 0.04em; color: var(--muted); margin-bottom: 0.15rem;
       }
       table.inner { width: 100%; font-size: 0.78rem; }
+      .fp-label { width: 100%; }
+      .fp-foot .linkish { margin-left: 0; }
       table.inner th, table.inner td { white-space: normal; }
     }
 """
@@ -1175,37 +1243,338 @@ NAV_SCRIPT = """
 
 FILTER_SCRIPT = """<script>
 (function () {
+  // ── pure core: no DOM, unit-tested with Node (test_tambal_report.py) ──
+  var TF = {};
+  TF.GROUPS = {
+    sev: ['critical', 'high', 'medium', 'low', 'unknown'],
+    state: ['fixable_now', 'needs_sync', 'no_fix'],
+    dsa: ['has', 'none']
+  };
+  var GROUP_NAMES = ['sev', 'state', 'dsa'];
+  var PER_VALUES = ['25', '50', '100', 'all'];
+  var DEFAULT_PER = '50';
+
+  TF.parseQuery = function (search) {
+    var p = new URLSearchParams(search);
+    var st = { q: p.get('q') || '', sel: {}, per: DEFAULT_PER, page: 1 };
+    GROUP_NAMES.forEach(function (g) {
+      var wanted = (p.get(g) || '').split(',');
+      st.sel[g] = TF.GROUPS[g].filter(function (v) { return wanted.indexOf(v) !== -1; });
+    });
+    if (PER_VALUES.indexOf(p.get('per')) !== -1) st.per = p.get('per');
+    var page = p.get('page') || '';
+    if (/^[1-9][0-9]*$/.test(page)) st.page = parseInt(page, 10);
+    return st;
+  };
+
+  TF.toQuery = function (st) {
+    var p = new URLSearchParams();
+    if (st.q) p.set('q', st.q);
+    GROUP_NAMES.forEach(function (g) {
+      if (st.sel[g].length) p.set(g, st.sel[g].join(','));
+    });
+    if (st.per !== DEFAULT_PER) p.set('per', st.per);
+    if (st.page > 1) p.set('page', String(st.page));
+    return p.toString().replace(/%2C/g, ',');
+  };
+
+  // OR within a group, AND across groups and search. `skipGroup` leaves one
+  // group out, which is how facet counts are computed.
+  TF.matches = function (row, st, skipGroup) {
+    var q = st.q.toLowerCase().trim();
+    if (q && row.pkg.indexOf(q) === -1) return false;
+    for (var i = 0; i < GROUP_NAMES.length; i++) {
+      var g = GROUP_NAMES[i];
+      if (g === skipGroup || !st.sel[g].length) continue;
+      if (st.sel[g].indexOf(row[g]) === -1) return false;
+    }
+    return true;
+  };
+
+  TF.facetCounts = function (rows, st) {
+    var counts = {};
+    GROUP_NAMES.forEach(function (g) {
+      counts[g] = {};
+      TF.GROUPS[g].forEach(function (v) { counts[g][v] = 0; });
+      rows.forEach(function (row) {
+        if (counts[g].hasOwnProperty(row[g]) && TF.matches(row, st, g)) counts[g][row[g]] += 1;
+      });
+    });
+    return counts;
+  };
+
+  TF.paginate = function (total, per, page) {
+    var size = per === 'all' ? Math.max(total, 1) : parseInt(per, 10);
+    var pages = Math.max(1, Math.ceil(total / size));
+    page = Math.min(Math.max(page, 1), pages);
+    var start = (page - 1) * size;
+    return { page: page, pages: pages, start: start, end: Math.min(start + size, total) };
+  };
+
+  TF.pageWindow = function (page, pages) {
+    var out = [];
+    var last = 0;
+    for (var i = 1; i <= pages; i++) {
+      if (i === 1 || i === pages || Math.abs(i - page) <= 1) {
+        if (last && i - last > 1) out.push('…');
+        out.push(i);
+        last = i;
+      }
+    }
+    return out;
+  };
+
+  if (typeof module === 'object' && module.exports) module.exports = TF;
+  if (typeof document === 'undefined') return;
+
+  // ── DOM layer ──
+  document.documentElement.classList.remove('no-js');
   var input = document.getElementById('filter-pkg');
-  var sel = document.getElementById('filter-sev');
-  var dsaSel = document.getElementById('filter-dsa');
-  var stateSel = document.getElementById('filter-state');
-  if (!input || !sel) return;
-  function apply() {
-    var q = input.value.toLowerCase().trim();
-    var sev = sel.value;
-    var dsaV = dsaSel ? dsaSel.value : '';
-    var stateV = stateSel ? stateSel.value : '';
-    document.querySelectorAll('tbody tr[data-pkg]').forEach(function (tr) {
-      var pkg = tr.getAttribute('data-pkg') || '';
-      var s = tr.getAttribute('data-sev') || '';
-      var d = tr.getAttribute('data-dsa') || '';
-      var st = tr.getAttribute('data-state') || '';
-      var okP = !q || pkg.indexOf(q) !== -1;
-      var okS = !sev || s === sev;
-      var okD = true;
-      if (dsaV === 'has') okD = d.trim() !== '';
-      else if (dsaV === 'none') okD = d.trim() === '';
-      var okSt = !stateV || st === stateV;
-      tr.style.display = (okP && okS && okD && okSt) ? '' : 'none';
+  if (!input) return;  // no findings: no panel, nothing to wire
+
+  var table = document.getElementById('report');
+  var perSel = document.getElementById('per-page');
+  var countEl = document.getElementById('result-count');
+  var clearBtn = document.getElementById('filter-clear');
+  var emptyEl = document.getElementById('empty-state');
+  var pager = document.getElementById('pager');
+  var help = document.querySelector('.fp-help');
+  var chips = Array.prototype.slice.call(document.querySelectorAll('.chip'));
+  var rows = Array.prototype.map.call(table.querySelectorAll('tbody tr[data-pkg]'), function (tr) {
+    return {
+      el: tr,
+      pkg: tr.getAttribute('data-pkg') || '',
+      sev: tr.getAttribute('data-sev') || '',
+      state: tr.getAttribute('data-state') || '',
+      dsa: (tr.getAttribute('data-dsa') || '').trim() ? 'has' : 'none'
+    };
+  });
+  var total = rows.length;
+
+  // Groups the report does not render (no Status row in archive mode, no DSA
+  // row under --no-dsa) must never filter, even if a shared link asks.
+  var present = {};
+  chips.forEach(function (c) { present[c.getAttribute('data-group')] = true; });
+
+  var st = TF.parseQuery(location.search);
+  GROUP_NAMES.forEach(function (g) { if (!present[g]) st.sel[g] = []; });
+  input.value = st.q;
+  perSel.value = st.per;
+  chips.forEach(function (c) {
+    var on = st.sel[c.getAttribute('data-group')].indexOf(c.getAttribute('data-value')) !== -1;
+    c.setAttribute('aria-pressed', String(on));
+    c.disabled = false;
+  });
+
+  function isActive() {
+    return !!st.q || GROUP_NAMES.some(function (g) { return st.sel[g].length > 0; });
+  }
+
+  function pageControl(label, target, opts) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = label;
+    if (opts.ariaLabel) b.setAttribute('aria-label', opts.ariaLabel);
+    if (opts.current) b.setAttribute('aria-current', 'page');
+    if (opts.disabled) b.disabled = true;
+    b.addEventListener('click', function () {
+      st.page = target;
+      render();
+      // The pager was rebuilt: put keyboard focus back on the same control
+      // (or the current page when that control is now disabled).
+      var again = opts.ariaLabel && pager.querySelector('[aria-label="' + opts.ariaLabel + '"]');
+      if (!again || again.disabled) again = pager.querySelector('[aria-current="page"]');
+      if (again) again.focus({ preventScroll: true });
+      table.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+    return b;
+  }
+
+  function renderPager(pg) {
+    pager.innerHTML = '';
+    if (pg.pages <= 1) return;
+    pager.appendChild(pageControl('‹ Prev', pg.page - 1,
+      { disabled: pg.page === 1, ariaLabel: 'Previous page' }));
+    TF.pageWindow(pg.page, pg.pages).forEach(function (n) {
+      if (n === '…') {
+        var gap = document.createElement('span');
+        gap.className = 'gap';
+        gap.textContent = '…';
+        pager.appendChild(gap);
+      } else {
+        pager.appendChild(pageControl(String(n), n,
+          { current: n === pg.page, ariaLabel: 'Page ' + n }));
+      }
+    });
+    pager.appendChild(pageControl('Next ›', pg.page + 1,
+      { disabled: pg.page === pg.pages, ariaLabel: 'Next page' }));
+  }
+
+  function render() {
+    var hits = rows.filter(function (r) { return TF.matches(r, st); });
+    var pg = TF.paginate(hits.length, st.per, st.page);
+    st.page = pg.page;
+    rows.forEach(function (r) { r.el.style.display = 'none'; });
+    hits.slice(pg.start, pg.end).forEach(function (r) { r.el.style.display = ''; });
+
+    var active = isActive();
+    countEl.textContent = hits.length
+      ? 'Showing ' + (pg.start + 1) + '–' + pg.end + ' of ' + hits.length +
+        (active ? ' matching packages (' + total + ' total)' : ' packages')
+      : 'No matching packages';
+    emptyEl.hidden = hits.length !== 0;
+    table.style.display = hits.length ? '' : 'none';
+    clearBtn.hidden = !active;
+
+    var counts = TF.facetCounts(rows, st);
+    chips.forEach(function (c) {
+      var n = counts[c.getAttribute('data-group')][c.getAttribute('data-value')];
+      c.querySelector('.n').textContent = n;
+      c.disabled = n === 0 && c.getAttribute('aria-pressed') !== 'true';
+    });
+
+    renderPager(pg);
+    var qs = TF.toQuery(st);
+    history.replaceState(null, '', location.pathname + (qs ? '?' + qs : '') + location.hash);
+  }
+
+  function refilter() {
+    st.page = 1;
+    render();
+  }
+
+  function clearAll() {
+    input.value = '';
+    st.q = '';
+    GROUP_NAMES.forEach(function (g) { st.sel[g] = []; });
+    chips.forEach(function (c) { c.setAttribute('aria-pressed', 'false'); });
+    refilter();
+  }
+
+  chips.forEach(function (c) {
+    c.addEventListener('click', function () {
+      var g = c.getAttribute('data-group');
+      var v = c.getAttribute('data-value');
+      var on = c.getAttribute('aria-pressed') !== 'true';
+      c.setAttribute('aria-pressed', String(on));
+      st.sel[g] = TF.GROUPS[g].filter(function (x) {
+        return x === v ? on : st.sel[g].indexOf(x) !== -1;
+      });
+      refilter();
+    });
+  });
+  input.addEventListener('input', function () {
+    st.q = input.value.trim();
+    refilter();
+  });
+  perSel.addEventListener('change', function () {
+    st.per = perSel.value;
+    refilter();
+  });
+  clearBtn.addEventListener('click', clearAll);
+  document.getElementById('empty-clear').addEventListener('click', clearAll);
+
+  if (help) {
+    document.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Escape' && help.open) {
+        help.open = false;
+        help.querySelector('summary').focus();
+      }
+    });
+    document.addEventListener('click', function (ev) {
+      if (help.open && !help.contains(ev.target)) help.open = false;
     });
   }
-  input.addEventListener('input', apply);
-  sel.addEventListener('change', apply);
-  if (dsaSel) dsaSel.addEventListener('change', apply);
-  if (stateSel) stateSel.addEventListener('change', apply);
+
+  render();
 })();
 </script>
 """
+
+
+CVE_VISIBLE = 5
+
+
+def cve_links_html(cves, visible=CVE_VISIBLE):
+    """The Advisory cell's "N CVE: …" fragment; links past `visible` are
+    tucked into a <details> so long lists stay short (works without JS)."""
+    import html as _html
+
+    links = [
+        f'<a href="https://security-tracker.debian.org/tracker/{_html.escape(c["id"])}" '
+        f'target="_blank">{_html.escape(c["id"])}</a>'
+        for c in cves
+    ]
+    out = f'{len(cves)} CVE: ' + ", ".join(links[:visible])
+    if len(links) > visible:
+        out += (f' <details class="cve-rest"><summary>+{len(links) - visible} more</summary>, '
+                + ", ".join(links[visible:]) + '</details>')
+    return out
+
+
+SEV_FILTERS = (("critical", "Critical"), ("high", "High"), ("medium", "Medium"),
+               ("low", "Low"), ("unknown", "Unknown"))
+DSA_FILTERS = (("has", "Has DSA"), ("none", "No DSA"))
+STATE_HELP = {
+    "fixable_now": "The BlankOn archive already has the Debian sid fix; <code>apt upgrade</code> resolves it.",
+    "needs_sync": "Debian sid has a fix, but the BlankOn archive has not caught up to it yet.",
+    "no_fix": "Debian sid has no fixed package yet (the CVE is open or undetermined).",
+}
+
+
+def filter_panel_html(facets, image_mode, show_dsa):
+    """The filter panel above the report table.
+
+    `facets` holds one {"sev", "state", "dsa"} dict per row. Chip counts are
+    the unfiltered totals; the filter script keeps them live. Chips start
+    disabled so that, without JavaScript, they read as plain count badges.
+    """
+    def chip_row(group, label, options, with_cls=True, extra=""):
+        chips = []
+        for value, text in options:
+            n = sum(1 for fc in facets if fc[group] == value)
+            cls = f"chip {value}" if with_cls else "chip"
+            chips.append(
+                f'<button type="button" class="{cls}" data-group="{group}" data-value="{value}" '
+                f'aria-pressed="false" disabled>{text} <span class="n">{n}</span></button>'
+            )
+        return (f'\n    <div class="fp-row" role="group" aria-labelledby="lbl-{group}">'
+                f'\n      <span class="fp-label" id="lbl-{group}">{label}</span>'
+                f'\n      <div class="chips">{"".join(chips)}{extra}</div>'
+                f'\n    </div>')
+
+    rows = chip_row("sev", "Severity", SEV_FILTERS)
+    if image_mode:
+        help_items = "".join(
+            f'<dt><span class="dot {k}"></span>{STATE_LABELS[k]}</dt><dd>{STATE_HELP[k]}</dd>'
+            for k in STATE_ORDER
+        )
+        help_html = (f'<details class="fp-help"><summary>What do these mean?</summary>'
+                     f'<dl class="fp-help-list">{help_items}</dl></details>')
+        rows += chip_row("state", "Status", [(k, STATE_LABELS[k]) for k in STATE_ORDER],
+                         extra=help_html)
+    if show_dsa:
+        rows += chip_row("dsa", "DSA", DSA_FILTERS, with_cls=False)
+    sort_note = "Sorted by severity, then status" if image_mode else "Sorted by severity"
+    return f"""
+  <div class="filter-panel">
+    <div class="fp-row fp-search">
+      <input type="search" id="filter-pkg" placeholder="Search package…" aria-label="Search package">
+    </div>{rows}
+    <div class="fp-foot">
+      <span id="result-count" aria-live="polite"></span>
+      <span class="sort-note">{sort_note}</span>
+      <label class="per-page">Rows per page
+        <select id="per-page">
+          <option value="25">25</option>
+          <option value="50" selected>50</option>
+          <option value="100">100</option>
+          <option value="all">All</option>
+        </select>
+      </label>
+      <button type="button" id="filter-clear" class="linkish" hidden>Clear all filters</button>
+    </div>
+  </div>"""
 
 
 def write_html_report(findings, html_dir, repo_url, dsa_map=None, dsa_announce=None, dsa_dates=None, failures=None):
@@ -1235,11 +1604,8 @@ def write_html_report(findings, html_dir, repo_url, dsa_map=None, dsa_announce=N
     generated_at = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S %Z")
 
     rows = []
-    for f in findings:
-        cve_links = ", ".join(
-            f'<a href="https://security-tracker.debian.org/tracker/{e(c["id"])}" target="_blank">{e(c["id"])}</a>'
-            for c in f["cves"]
-        )
+    facets = []
+    for f in sorted(findings, key=report_sort_key):
         desc = f["cves"][0]["description"] if f["cves"] else ""
         desc = desc if len(desc) <= 240 else desc[:240] + "…"
 
@@ -1254,7 +1620,7 @@ def write_html_report(findings, html_dir, repo_url, dsa_map=None, dsa_announce=N
         sev = f.get("severity")
         sev_key = sev.lower() if sev else "unknown"
         sev_cls = f"sev-{sev_key}" if sev else ""
-        sev_cell = f'<td class="{sev_cls}">{e(sev) if sev else "—"}</td>'
+        sev_cell = f'<td class="{sev_cls}" data-label="Severity">{e(sev) if sev else "—"}</td>'
 
         state = f.get("state")
         state_cell = ""
@@ -1262,19 +1628,21 @@ def write_html_report(findings, html_dir, repo_url, dsa_map=None, dsa_announce=N
         if image_mode:
             state_attr = f' data-state="{e(state)}"'
             label = STATE_LABELS.get(state, state or "—")
-            state_cell = f'<td class="state-{e(state)}">{e(label)}</td>'
+            state_cell = f'<td class="state-{e(state)}" data-label="Status">{e(label)}</td>'
 
         fixed_version = f.get("fixed_version")
-        fixed_cell = f'<td class="ver-fix">{e(fixed_version)}</td>' if fixed_version else '<td>—</td>'
+        fixed_cell = (f'<td class="ver-fix" data-label="Debian sid fix">{e(fixed_version)}</td>'
+                      if fixed_version else '<td data-label="Debian sid fix">—</td>')
         if image_mode:
             image_version = f.get("image_version") or "—"
             archive_version = f.get("archive_version") or "—"
             version_cells = (
-                f'<td class="ver-our">{e(image_version)}</td>'
-                f'<td>{e(archive_version)}</td>'
+                f'<td class="ver-our" data-label="Image version">{e(image_version)}</td>'
+                f'<td data-label="Archive version">{e(archive_version)}</td>'
             )
         else:
-            version_cells = f'<td class="ver-our">{e(f.get("our_version") or "—")}</td>'
+            version_cells = (f'<td class="ver-our" data-label="Archive version">'
+                             f'{e(f.get("our_version") or "—")}</td>')
 
         dsa_ids = []
         for c in f["cves"]:
@@ -1295,15 +1663,16 @@ def write_html_report(findings, html_dir, repo_url, dsa_map=None, dsa_announce=N
                 label = f'<a href="{e(ann)}" target="_blank">{e(d)}</a>' if ann else e(d)
                 tracker = f'<a href="https://security-tracker.debian.org/tracker/{e(d)}" target="_blank">Tracker</a>'
                 adv_parts.append(f'{label} | {tracker}')
-        adv_parts.append(f'{len(f["cves"])} CVE: {cve_links}')
-        advisory_cell = f'<td class="cve-list">{"<br>".join(adv_parts)}</td>'
+        adv_parts.append(cve_links_html(f["cves"]))
+        advisory_cell = f'<td class="cve-list" data-label="Advisory">{"<br>".join(adv_parts)}</td>'
 
         # Details cell: fixed-in-stable-releases table + description.
-        details_cell = f'<td>{rel_table}<div class="cve-list">{e(desc)}</div></td>'
+        details_cell = f'<td data-label="Details">{rel_table}<div class="cve-list">{e(desc)}</div></td>'
 
+        facets.append({"sev": sev_key, "state": state, "dsa": "has" if dsa_ids else "none"})
         rows.append(f"""
         <tr data-pkg="{e(f['package'].lower())}" data-sev="{sev_key}" data-dsa="{e(dsa_attr)}"{state_attr}>
-          <td>{e(f['package'])}</td>
+          <td data-label="Package">{e(f['package'])}</td>
           {state_cell}
           {sev_cell}
           {version_cells}
@@ -1320,64 +1689,7 @@ def write_html_report(findings, html_dir, repo_url, dsa_map=None, dsa_announce=N
         summary = (f"{count} source package(s) in the archive are behind Debian sid."
                    if count else "All source packages are up to date with Debian sid.")
 
-    # State summary badges (image mode only).
-    state_counts = {}
-    for f in findings:
-        key = f.get("state") or "unknown"
-        state_counts[key] = state_counts.get(key, 0) + 1
-    state_badges = "".join(
-        f'<span class="state-badge {k}">{STATE_LABELS.get(k, k)}: {n}</span>'
-        for k, n in (("fixable_now", state_counts.get("fixable_now", 0)),
-                     ("needs_sync", state_counts.get("needs_sync", 0)),
-                     ("no_fix", state_counts.get("no_fix", 0)))
-        if n
-    ) if image_mode else ""
-
-    # Severity summary badges.
-    sev_counts = {}
-    for f in findings:
-        key = (f.get("severity") or "unknown").lower()
-        sev_counts[key] = sev_counts.get(key, 0) + 1
-    badges = "".join(
-        f'<span class="sev-badge {k}">{k.capitalize()}: {n}</span>'
-        for k, n in (("critical", sev_counts.get("critical", 0)),
-                     ("high", sev_counts.get("high", 0)),
-                     ("medium", sev_counts.get("medium", 0)),
-                     ("low", sev_counts.get("low", 0)),
-                     ("unknown", sev_counts.get("unknown", 0)))
-        if n
-    )
-    badges_html = f'<div class="filters">{state_badges}{badges}</div>' if (badges or state_badges) else ""
-
-    filters_html = ""
-    if count:
-        dsa_filter = '''
-    <select id="filter-dsa">
-      <option value="">All</option>
-      <option value="has">Has DSA</option>
-      <option value="none">No DSA</option>
-    </select>''' if show_dsa else ''
-        state_filter = '''
-    <select id="filter-state">
-      <option value="">All statuses</option>
-      <option value="fixable_now">Upgrade available</option>
-      <option value="needs_sync">Archive update needed</option>
-      <option value="no_fix">No fix yet</option>
-    </select>''' if image_mode else ''
-        filters_html = f'''
-  <div class="filters">
-    <input type="text" id="filter-pkg" placeholder="Filter by package…">
-    <select id="filter-sev">
-      <option value="">All severities</option>
-      <option value="critical">Critical</option>
-      <option value="high">High</option>
-      <option value="medium">Medium</option>
-      <option value="low">Low</option>
-      <option value="unknown">Unknown</option>
-    </select>
-    {state_filter}
-    {dsa_filter}
-  </div>'''
+    filters_html = filter_panel_html(facets, image_mode, show_dsa) if count else ""
 
     # Fetches that never came back, so the reader knows the table above may be
     # missing advisories or versions.
@@ -1431,7 +1743,7 @@ def write_html_report(findings, html_dir, repo_url, dsa_map=None, dsa_announce=N
                         "<th>Debian sid fix</th><th>Advisory</th><th>Details</th>")
 
     page = f"""<!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="no-js">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -1450,15 +1762,17 @@ def write_html_report(findings, html_dir, repo_url, dsa_map=None, dsa_announce=N
     &nbsp;|&nbsp; Generated: {e(generated_at)}
   </div>
   <div class="summary {"bad" if count else "ok"}">{e(summary)}</div>
-  {badges_html}
   {filters_html}
   {"" if not count else f'''
-  <table>
+  <table id="report" class="report">
     <thead>
       <tr>{table_header}</tr>
     </thead>
     <tbody>{''.join(rows)}</tbody>
-  </table>'''}
+  </table>
+  <p id="empty-state" class="empty" hidden>No packages match these filters.
+    <button type="button" class="linkish" id="empty-clear">Clear all filters</button></p>
+  <nav id="pager" class="pager" aria-label="Pages"></nav>'''}
   {failures_html}
   <footer>
     Source code: <a href="{e(SOURCE_URL)}" target="_blank">{e(SOURCE_URL)}</a>
